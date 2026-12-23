@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import threading
@@ -107,6 +108,11 @@ def test_a_conversation_is_captured_once_and_every_probe_is_scored(
     assert first["arms"]["chunks"]["facts_in_block"] == 0
     assert first["arms"]["chunks"]["episodes_in_block"]
     assert first["arms"]["memory"]["source_windows"] == ["window-01-0001", "window-02-0001"]
+    for probe in probes:
+        assert set(probe["arms"]) == {"memory", "chunks"}
+        for arm in probe["arms"].values():
+            assert len(arm["block"]) == arm["context_chars"] > 0
+            assert hashlib.sha256(arm["block"].encode()).hexdigest() == arm["block_sha256"]
     nugget_rows = [p for p in probes if p["ability"] != "event_ordering"]
     assert all(c["score"] == 1.0 for p in nugget_rows for c in p["combos"].values())
     ordering = [p for p in probes if p["ability"] == "event_ordering"]

@@ -487,6 +487,7 @@ def probe_row(
         block = blocks[(probe.id, arm)]
         arms[arm] = {
             "context_chars": len(block.text),
+            "block": block.text,
             "block_sha256": hashlib.sha256(block.text.encode()).hexdigest(),
             "facts_in_block": block.facts,
             "episodes_in_block": list(block.episodes),

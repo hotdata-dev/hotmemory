@@ -281,7 +281,8 @@ database. `capture` skips each window whose chunks are stored, with no extractor
 conversation stops when it spends twice its estimate. The result file is
 `bench/results/beam-<split>-<sample>[-<tag>].json`. Each probe row records the windows
 that hold its source turns, and the share of them that each block shows, in
-`source_coverage`.
+`source_coverage`. For each arm, the row also holds the text of the block in `block`, and
+the SHA-256 of that text in `block_sha256`.
 
 ## The checks of the results
 
