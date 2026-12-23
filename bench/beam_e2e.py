@@ -105,10 +105,20 @@ WINDOW_KEY_CHARS = len("window-01-0001")
 
 @dataclass(frozen=True)
 class Rates:
-    """The rates of the estimate. `docs/internal/plan.md` gives the derivation of each."""
+    """The rates of the estimate.
+
+    `block_seconds` is the worker time to build one block, for one probe and one arm. It is a
+    constant fitted to one observation, not a measured recall rate: a result file holds no
+    timing of the read phase. The read phase of the full 1M split took about 30 to 45 minutes
+    with 8 workers, and the estimate without this rate was 4 minutes. The busiest of 8 workers
+    takes 5 of the 35 conversations, so it builds 5 * 20 probes * 2 arms = 200 blocks. The
+    middle of the range, 37.5 minutes, less 4 minutes, over 200 blocks is about 10 seconds.
+    `bench/README.md` gives the same derivation.
+    """
 
     extract_window: float = 0.0005
     window_seconds: float = 8.3
+    block_seconds: float = 10.0
     embed_tokens_per_char: float = 2.1 / 4.4
     reader_in: int = 3850
     reader_out: int = 80
@@ -144,8 +154,9 @@ def estimate(
     """Return the expected cost and time of a run over `conversations`.
 
     The time is the longest worker when each worker takes the conversation with the most
-    windows first. A conversation takes its windows times `window_seconds` for capture,
-    and its model calls of the read phase times `call_seconds`, over JUDGE_THREADS threads.
+    windows first. A conversation takes its windows times `window_seconds` for capture, its
+    blocks, one for each probe and arm, times `block_seconds`, and its model calls of the
+    read phase times `call_seconds`, over JUDGE_THREADS threads.
     """
     rates = rates or Rates()
     judge_in, judge_out = PRICES[JUDGE]
@@ -177,7 +188,12 @@ def estimate(
         parts["judge"] += judging
         by_conversation[conversation.id] = extraction + embeddings + reading + judging
         calls = combos * (len(conversation.probes) + nuggets + orderings * rates.match_calls)
-        seconds.append(windows * rates.window_seconds + calls * rates.call_seconds / JUDGE_THREADS)
+        blocks = len(arms) * len(conversation.probes)
+        seconds.append(
+            windows * rates.window_seconds
+            + blocks * rates.block_seconds
+            + calls * rates.call_seconds / JUDGE_THREADS
+        )
     return Estimate(parts, by_conversation, longest_worker(seconds, workers))
 
 
@@ -625,6 +641,12 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         default=Rates.window_seconds,
         help="worker seconds for each window, for the estimate",
     )
+    parser.add_argument(
+        "--block-seconds",
+        type=float,
+        default=Rates.block_seconds,
+        help="worker seconds to build each block, for the estimate",
+    )
     parser.add_argument("--tag", default="", help="a suffix for the name of the result file")
     parser.add_argument("--url", default="http://localhost:3000")
     args = parser.parse_args(argv)
@@ -646,7 +668,11 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         parser.error(str(error))
     conversations = conversations[: args.limit]
 
-    rates = Rates(extract_window=args.extract_rate, window_seconds=args.window_seconds)
+    rates = Rates(
+        extract_window=args.extract_rate,
+        window_seconds=args.window_seconds,
+        block_seconds=args.block_seconds,
+    )
     expected = estimate(conversations, arms, readers, args.workers, rates, not args.reuse)
     for part, cost in expected.parts.items():
         print(f"estimate {part}: ${cost:.2f}")

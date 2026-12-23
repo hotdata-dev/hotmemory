@@ -228,7 +228,19 @@ Add `--run` to run it. The options are these:
 | `--resume` | go on from the rows file of an earlier run | off |
 | `--replay` | call no model, and fail a conversation at a reply that the cache does not hold | off |
 | `--extract-rate`, `--window-seconds` | the rates of the estimate | $0.0005 and 8.3 s |
+| `--block-seconds` | the worker time to build one block, for the estimate | 10 s |
 | `--limit`, `--tag`, `--url` | as for `bench.e2e` | |
+
+The expected time counts `--block-seconds` for each probe and arm, with and without
+`--reuse`. The default is a constant fitted to one observation. It is not a measured recall
+rate, because a result file holds no timing of the read phase. The read phase of the full
+`1M` split took about 30 to 45 minutes with 8 workers, and the estimate without this rate
+was 4 minutes. The derivation is:
+
+- The busiest of 8 workers takes 5 of the 35 conversations. With 20 probes each and 2
+  arms, it builds 200 blocks.
+- The middle of the observed range is 37.5 minutes. Less the 4 minutes, 33.5 minutes are
+  left for 200 blocks, which is about 10 seconds for each block.
 
 Each conversation runs over one local database, named
 `hotmemory-kept-beam-<split>-<extractor><digest>-chunks1000-vector-<commit>-<conversation id>`.

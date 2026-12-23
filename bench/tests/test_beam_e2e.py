@@ -14,6 +14,7 @@ from bench.beam_e2e import (
     Block,
     Done,
     Job,
+    Rates,
     SpendLimit,
     ThreadModels,
     capture_conversation,
@@ -211,6 +212,33 @@ def test_the_estimate_counts_each_part(conversation: Conversation) -> None:
     reused = estimate([conversation], ("memory",), ("mini",), 1, capture=False)
     assert reused.parts["extraction"] == reused.parts["embeddings"] == 0
     assert reused.parts["judge"] == pytest.approx(both.parts["judge"] / 2)
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_the_estimated_time_counts_each_block(conversation: Conversation, capture: bool) -> None:
+    def seconds(block_seconds: float) -> float:
+        rates = Rates(block_seconds=block_seconds)
+        arms = ("memory", "chunks")
+        return estimate([conversation], arms, ("mini",), 1, rates, capture).seconds
+
+    assert seconds(3.0) - seconds(0.0) == pytest.approx(20 * 2 * 3.0)
+
+
+def test_the_default_rates_fit_the_observed_read_phase_of_the_1m_split() -> None:
+    conversations = [parse_conversation(row(str(number))) for number in range(1, 36)]
+    found = estimate(conversations, ("memory", "chunks"), ("mini",), 8, capture=False)
+    assert 30 * 60 <= found.seconds <= 45 * 60
+
+
+def test_the_block_seconds_flag_changes_the_printed_time(
+    conversation: Conversation, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(beam_e2e, "load_split", lambda split: [conversation])
+    command = ["--split", "1M", "--sample", "all", "--reuse", "--block-seconds"]
+    assert beam_e2e.main([*command, "0"]) is None
+    assert "expected time with 1 workers: 1 minutes" in capsys.readouterr().out
+    assert beam_e2e.main([*command, "60"]) is None
+    assert "expected time with 1 workers: 41 minutes" in capsys.readouterr().out
 
 
 def test_kept_reads_the_capture_of_another_commit(
