@@ -1,15 +1,18 @@
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from bench import beam_e2e
 from bench.beam import Conversation, parse_conversation
 from bench.beam_e2e import (
     CONFIG,
     NAMESPACE,
     Block,
+    Done,
     Job,
     SpendLimit,
     ThreadModels,
@@ -208,6 +211,64 @@ def test_the_estimate_counts_each_part(conversation: Conversation) -> None:
     reused = estimate([conversation], ("memory",), ("mini",), 1, capture=False)
     assert reused.parts["extraction"] == reused.parts["embeddings"] == 0
     assert reused.parts["judge"] == pytest.approx(both.parts["judge"] / 2)
+
+
+def test_kept_reads_the_capture_of_another_commit(
+    tmp_path: Path, conversation: Conversation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    headers: list[dict[str, Any]] = []
+
+    def no_git() -> str:
+        raise AssertionError("library_commit was called")
+
+    def databases(url: str, names: list[str]) -> list[str]:
+        asked.extend(names)
+        return names
+
+    def run(
+        job: Job, conversation: Conversation, limit: float, capture: bool, finished: frozenset[str]
+    ) -> Done:
+        assert not capture
+        headers.append(read_rows(job.rows_file)[0])
+        models = ThreadModels(FakeModels(), tmp_path / "replies.sqlite")
+        try:
+            return run_on_store(job, conversation, store(), models, capture, finished)
+        finally:
+            models.close()
+
+    monkeypatch.setattr(beam_e2e, "load_split", lambda split: [conversation])
+    monkeypatch.setattr(beam_e2e, "library_commit", no_git)
+    monkeypatch.setattr(beam_e2e, "existing_databases", databases)
+    monkeypatch.setattr(beam_e2e, "run_conversation", run)
+    monkeypatch.setattr(beam_e2e, "_commit", lambda: "1234567+dirty")
+    monkeypatch.setattr(beam_e2e, "RESULTS_DIR", tmp_path / "results")
+    path = beam_e2e.main(
+        ["--split", "1M", "--sample", "all", "--reuse", "--kept", "8eccc8e", "--run"]
+    )
+    assert path is not None
+    config = json.loads(path.read_text())["config"]
+    kept = config["capture"]["kept"]
+    assert re.fullmatch(r"hotmemory-kept-beam-1m-detail[0-9a-f]{6}-chunks1000-vector-8eccc8e", kept)
+    assert asked == [f"{kept}-7"]
+    assert [header["kept"] for header in headers] == [kept]
+    assert config["capture"]["reused"] is True
+    assert config["hotmemory_commit"] == "1234567+dirty"
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--kept", "8eccc8e"], "--kept needs --reuse"),
+        (["--reuse", "--kept", ""], "--kept needs a commit"),
+    ],
+)
+def test_kept_needs_reuse_and_a_commit(
+    options: list[str], message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        beam_e2e.main(options)
+    assert message in capsys.readouterr().err
 
 
 def test_the_longest_worker_takes_the_longest_jobs_first() -> None:

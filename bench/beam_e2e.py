@@ -19,7 +19,8 @@ It appends one row for each captured conversation and one row for each finished 
 rows file. `--resume` skips the finished probes and the captured conversations. A
 conversation that stopped during capture keeps its database, and its capture runs again:
 `capture` skips each window whose chunks are stored, with no extractor call. `--reuse`
-reads from the kept databases with no capture. The runner deletes no database.
+reads from the kept databases with no capture, and `--kept` names the commit of the capture
+to read. The runner deletes no database.
 """
 
 from __future__ import annotations
@@ -600,6 +601,12 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         "--reuse", action="store_true", help="read from the kept databases, with no capture"
     )
     parser.add_argument(
+        "--kept",
+        metavar="COMMIT",
+        default=None,
+        help="read the kept databases of this commit, as their names give it; needs --reuse",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="skip what the rows file of an earlier run of this command holds",
@@ -629,6 +636,10 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         parser.error(f"readers must be among {', '.join(READERS)}")
     if args.workers < 1:
         parser.error("workers must be at least 1")
+    if args.kept is not None and not args.reuse:
+        parser.error("--kept needs --reuse")
+    if args.kept == "":
+        parser.error("--kept needs a commit")
     try:
         conversations = choose(args.split, args.sample, load_split(args.split))
     except ValueError as error:
@@ -656,7 +667,7 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         return None
 
     try:
-        kept = kept_name(f"beam-{args.split.lower()}", CONFIG, library_commit())
+        kept = kept_name(f"beam-{args.split.lower()}", CONFIG, args.kept or library_commit())
     except RuntimeError as error:
         parser.error(str(error))
     name = f"beam-{args.split}-{args.sample}"

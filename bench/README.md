@@ -224,6 +224,7 @@ Add `--run` to run it. The options are these:
 | `--readers` | `mini` (`gpt-4.1-mini`), the one reader | `mini` |
 | `--workers` | conversations at a time, each in its own process | 1 |
 | `--reuse` | read from the kept databases, with no `capture` | off |
+| `--kept` | the commit of the kept databases to read, as their names give it; needs `--reuse` | the last commit that changed `src/hotmemory` |
 | `--resume` | go on from the rows file of an earlier run | off |
 | `--replay` | call no model, and fail a conversation at a reply that the cache does not hold | off |
 | `--extract-rate`, `--window-seconds` | the rates of the estimate | $0.0005 and 8.3 s |
@@ -245,6 +246,20 @@ each nugget of the rubric, and for event ordering, the line match and Kendall ta
 official judge prompt does not see the question (upstream issue
 mohammadtavakoli78/BEAM#15). The prompts are copied in `bench/beam_prompts/` under their
 MIT license. The score of a split is the mean over the 10 abilities.
+
+With `--reuse`, the runner reads the databases of the last commit that changed
+`src/hotmemory`, and refuses to run if `src/hotmemory` holds a change that is not
+committed. With `--kept <commit>` as well, it reads the databases of that commit, and
+`src/hotmemory` can hold any change. So a change to `recall` can read an older capture:
+
+```sh
+uv run --group bench --env-file .env python -m bench.beam_e2e --split 1M --sample all --workers 8 --reuse --kept 8eccc8e --run
+```
+
+The commit is the abbreviated hash in the database name. The runner stops if a database of
+that name does not exist. The result file records the name of the capture in
+`capture.kept`, and the commit of the code that read it in `hotmemory_commit`, with
+`+dirty` if a tracked file has a change that is not committed.
 
 The rows file holds one row for each captured conversation and one row for each finished
 probe. If a conversation fails, the others go on, and the runner writes no result file.
