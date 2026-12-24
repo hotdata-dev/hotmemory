@@ -6,7 +6,8 @@ probing questions, 2 for each of the 10 abilities. Print the counts of a split w
     uv run --group bench python -m bench.beam --split 1M
 
 With `--samples`, it also prints the samples of the split, and writes each sample file that
-does not exist: samples A and B of `100K`, and the tuning and held-out sets of `1M`.
+does not exist: samples A and B of `100K`, and the tuning set of `1M`. The held-out set of
+`1M` has no file.
 """
 
 from __future__ import annotations

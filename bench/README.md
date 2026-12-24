@@ -277,13 +277,16 @@ committed. With `--kept <commit>` as well, it reads the databases of that commit
 `src/hotmemory` can hold any change. So a change to `recall` can read an older capture:
 
 ```sh
-uv run --group bench --env-file .env python -m bench.beam_e2e --split 1M --sample all --workers 8 --reuse --kept 8eccc8e --run
+uv run --group bench --env-file .env python -m bench.beam_e2e --split 1M --sample all --workers 8 --reuse --kept 8eccc8e --tag recall-change --run
 ```
+
+Give each such run its own `--tag`. A run replaces an earlier result file of the same name.
 
 The commit is the abbreviated hash in the database name. The runner stops if a database of
 that name does not exist. The result file records the name of the capture in
 `capture.kept`, and the commit of the code that read it in `hotmemory_commit`, with
-`+dirty` if a tracked file has a change that is not committed.
+`+dirty` if a tracked file has a change that is not committed. With `--kept`, `--resume`
+refuses a rows file that another version of `src/hotmemory` started.
 
 The rows file holds one row for each captured conversation and one row for each finished
 probe. If a conversation fails, the others go on, and the runner writes no result file.

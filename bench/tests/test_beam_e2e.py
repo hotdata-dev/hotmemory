@@ -305,6 +305,49 @@ def test_kept_needs_reuse_and_a_commit(
     assert message in capsys.readouterr().err
 
 
+def test_resume_with_kept_needs_the_same_library(
+    tmp_path: Path,
+    conversation: Conversation,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    started: list[str] = []
+
+    def run(
+        job: Job, conversation: Conversation, limit: float, capture: bool, finished: frozenset[str]
+    ) -> Done:
+        started.append(conversation.id)
+        return Done(conversation.id, failure="stopped")
+
+    monkeypatch.setattr(beam_e2e, "load_split", lambda split: [conversation])
+    monkeypatch.setattr(beam_e2e, "existing_databases", lambda url, names: names)
+    monkeypatch.setattr(beam_e2e, "run_conversation", run)
+    monkeypatch.setattr(beam_e2e, "_commit", lambda: "1234567+dirty")
+    monkeypatch.setattr(beam_e2e, "library_digest", lambda: "one")
+    monkeypatch.setattr(beam_e2e, "RESULTS_DIR", tmp_path / "results")
+    command = ["--split", "1M", "--sample", "all", "--reuse", "--kept", "8eccc8e", "--run"]
+    assert beam_e2e.main(command) is None
+    assert beam_e2e.main([*command, "--resume"]) is None
+    assert len(started) == 2
+    monkeypatch.setattr(beam_e2e, "library_digest", lambda: "two")
+    with pytest.raises(SystemExit):
+        beam_e2e.main([*command, "--resume"])
+    assert "is of another run" in capsys.readouterr().err
+    assert len(started) == 2
+
+
+def test_the_library_digest_follows_the_names_and_the_contents(tmp_path: Path) -> None:
+    (tmp_path / "memory.py").write_text("k = 30\n")
+    first = beam_e2e.library_digest(tmp_path)
+    assert beam_e2e.library_digest(tmp_path) == first
+    (tmp_path / "memory.py").write_text("k = 40\n")
+    changed = beam_e2e.library_digest(tmp_path)
+    (tmp_path / "memory.py").rename(tmp_path / "recall.py")
+    renamed = beam_e2e.library_digest(tmp_path)
+    assert len({first, changed, renamed}) == 3
+    assert beam_e2e.LIBRARY.joinpath("memory.py").exists()
+
+
 def test_the_longest_worker_takes_the_longest_jobs_first() -> None:
     assert longest_worker([3, 5, 3, 4], 2) == 8
     assert longest_worker([3, 5, 3, 4], 1) == 15

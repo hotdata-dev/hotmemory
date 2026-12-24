@@ -82,6 +82,7 @@ from bench.retrieval import RESULTS_DIR, _commit
 from hotmemory import Filter, Memory, Store
 from hotmemory.contract import render_episode
 
+LIBRARY = Path(__file__).resolve().parent.parent / "src" / "hotmemory"
 ARMS = ("memory", "chunks")
 READERS = {"mini": BEAM_MINI}
 READER_MAX_TOKENS = 2000
@@ -601,6 +602,16 @@ def choose(split: str, sample: str, conversations: Sequence[Conversation]) -> li
     return chosen
 
 
+def library_digest(library: Path = LIBRARY) -> str:
+    """Return the SHA-256 of the names and the contents of the Python files in `library`."""
+    digest = hashlib.sha256()
+    for path in sorted(library.rglob("*.py")):
+        content = path.read_bytes()
+        digest.update(f"{path.relative_to(library).as_posix()}\n{len(content)}\n".encode())
+        digest.update(content)
+    return digest.hexdigest()
+
+
 def main(argv: Sequence[str] | None = None) -> Path | None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     parser.add_argument("--split", choices=sorted(SPLITS), default=SAMPLE_SPLIT)
@@ -713,6 +724,8 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         "kept": kept,
         "reuse": args.reuse,
     }
+    if args.kept:
+        header["library_sha256"] = library_digest()
     captured: set[str] = set()
     finished: set[str] = set()
     if args.resume:
