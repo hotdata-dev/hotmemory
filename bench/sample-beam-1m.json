@@ -1,0 +1,52 @@
+[
+ {
+  "conversation": "5",
+  "domain": "Coding",
+  "windows": 548
+ },
+ {
+  "conversation": "8",
+  "domain": "Math",
+  "windows": 357
+ },
+ {
+  "conversation": "11",
+  "domain": "Career and Professional Development",
+  "windows": 656
+ },
+ {
+  "conversation": "13",
+  "domain": "Financial Investment",
+  "windows": 884
+ },
+ {
+  "conversation": "16",
+  "domain": "Health & Wellness",
+  "windows": 557
+ },
+ {
+  "conversation": "18",
+  "domain": "Relationship & Family",
+  "windows": 769
+ },
+ {
+  "conversation": "22",
+  "domain": "Home & Real Estate",
+  "windows": 553
+ },
+ {
+  "conversation": "25",
+  "domain": "Business & Entrepreneurship",
+  "windows": 1043
+ },
+ {
+  "conversation": "28",
+  "domain": "Sport",
+  "windows": 698
+ },
+ {
+  "conversation": "32",
+  "domain": "Trip Planning",
+  "windows": 483
+ }
+]

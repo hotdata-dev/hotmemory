@@ -315,3 +315,43 @@ def test_a_sample_needs_the_sample_split(conversation: Conversation) -> None:
     assert choose("1M", "all", [conversation]) == [conversation]
     with pytest.raises(ValueError, match="needs --split 100K"):
         choose("1M", "a", [conversation])
+    with pytest.raises(ValueError, match="needs --split 100K"):
+        choose("1M", "smoke", [conversation])
+    for sample in ("tuning", "held-out"):
+        with pytest.raises(ValueError, match=f"sample {sample} needs --split 1M"):
+            choose("100K", sample, [conversation])
+
+
+@pytest.mark.parametrize(("sample", "count"), [("tuning", 10), ("held-out", 25)])
+def test_the_result_records_the_set_of_the_1m_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sample: str, count: int
+) -> None:
+    conversations = [parse_conversation(row(str(number))) for number in range(1, 36)]
+
+    def run(
+        job: Job, conversation: Conversation, limit: float, capture: bool, finished: frozenset[str]
+    ) -> Done:
+        models = ThreadModels(FakeModels(), tmp_path / "replies.sqlite")
+        try:
+            return run_on_store(job, conversation, store(), models, capture, finished)
+        finally:
+            models.close()
+
+    monkeypatch.setattr(beam_e2e, "load_split", lambda split: conversations)
+    monkeypatch.setattr(beam_e2e, "existing_databases", lambda url, names: names)
+    monkeypatch.setattr(beam_e2e, "run_conversation", run)
+    monkeypatch.setattr(beam_e2e, "_commit", lambda: "1234567")
+    monkeypatch.setattr(beam_e2e, "RESULTS_DIR", tmp_path / "results")
+    path = beam_e2e.main(
+        ["--split", "1M", "--sample", sample, "--reuse", "--kept", "8eccc8e", "--run"]
+    )
+    assert path is not None
+    assert path.name == f"beam-1M-{sample}.json"
+    found = json.loads(path.read_text())
+    recorded = found["config"]["sample"]
+    chosen = recorded.pop("conversations")
+    assert recorded == {"name": sample, "file": "bench/sample-beam-1m.json", "seed": 20261223}
+    assert len(chosen) == count
+    assert {probe["conversation"] for probe in found["probes"]} == set(chosen)
+    tuning = {c.id for c in choose("1M", "tuning", conversations)}
+    assert set(chosen) == (tuning if sample == "tuning" else {c.id for c in conversations} - tuning)

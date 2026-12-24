@@ -5,7 +5,8 @@ probing questions, 2 for each of the 10 abilities. Print the counts of a split w
 
     uv run --group bench python -m bench.beam --split 1M
 
-With `--split 100K --samples`, it also writes the files of samples A and B.
+With `--samples`, it also prints the samples of the split, and writes each sample file that
+does not exist: samples A and B of `100K`, and the tuning and held-out sets of `1M`.
 """
 
 from __future__ import annotations
@@ -347,16 +348,25 @@ def load_split(split: str, directory: Path = DATA_DIR) -> list[Conversation]:
 
 @dataclass(frozen=True)
 class Sample:
-    """A fixed sample of SAMPLE_SPLIT: its file, its seed, and the samples it leaves out."""
+    """A fixed sample of `split`: its file, its seed, its size, and the samples it leaves out.
+
+    With `rest_of`, the sample is every conversation of the split that the named sample does
+    not hold. Its file and its seed are those of the named sample, and `size` has no effect.
+    """
 
     file: str
     seed: int
     excludes: tuple[str, ...] = ()
+    split: str = SAMPLE_SPLIT
+    size: int = SAMPLE_SIZE
+    rest_of: str | None = None
 
 
 SAMPLES = {
     "a": Sample("bench/sample-beam-a.json", 20261026),
     "b": Sample("bench/sample-beam-b.json", 20261027, excludes=("a",)),
+    "tuning": Sample("bench/sample-beam-1m.json", 20261223, split="1M", size=10),
+    "held-out": Sample("bench/sample-beam-1m.json", 20261223, split="1M", rest_of="tuning"),
 }
 
 
@@ -394,13 +404,18 @@ def sample_ids(
     """Return the conversation ids of sample `name`, and write its file first if it is missing.
 
     The file lists each conversation with its domain and its window count. The draw of a
-    sample leaves out every id of the samples that it excludes.
+    sample leaves out every id of the samples that it excludes. A sample with `rest_of` has
+    no entries in the file: its ids are those of `conversations` that the named sample does
+    not hold, sorted by id.
     """
     sample = SAMPLES[name]
+    if sample.rest_of is not None:
+        named = set(sample_ids(sample.rest_of, conversations, root))
+        return [c.id for c in sorted(conversations, key=_order) if c.id not in named]
     path = root / sample.file
     if not path.exists():
         exclude = [i for other in sample.excludes for i in sample_ids(other, conversations, root)]
-        chosen = choose_sample(conversations, sample.seed, exclude)
+        chosen = choose_sample(conversations, sample.seed, exclude, sample.size)
         entries = [
             {"conversation": c.id, "domain": c.domain, "windows": len(c.windows())} for c in chosen
         ]
@@ -450,17 +465,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--samples",
         action="store_true",
-        help=f"write the sample files from the {SAMPLE_SPLIT} split if they do not exist",
+        help="print the samples of the split, and write their files if they do not exist",
     )
     args = parser.parse_args(argv)
     conversations = load_split(args.split)
     for name, value in counts(conversations).items():
         print(f"{name}: {value}")
     if args.samples:
-        if args.split != SAMPLE_SPLIT:
-            parser.error(f"--samples needs --split {SAMPLE_SPLIT}")
-        for sample in SAMPLES:
-            print(f"sample {sample}: {', '.join(sample_ids(sample, conversations))}")
+        for name, sample in SAMPLES.items():
+            if sample.split == args.split:
+                print(f"sample {name}: {', '.join(sample_ids(name, conversations))}")
 
 
 if __name__ == "__main__":

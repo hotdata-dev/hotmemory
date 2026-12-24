@@ -208,6 +208,18 @@ Samples A and B are 5 conversations each of the `100K` split, from 5 different d
 in `bench/sample-beam-a.json` and `bench/sample-beam-b.json`. The smoke sample is the
 conversation of sample A with the fewest windows.
 
+The `1M` split has two fixed sets, and each of its 35 conversations is in exactly one of
+them:
+
+- `--split 1M --sample tuning` selects 10 conversations from 10 different domains, drawn
+  with the seed `20261223`. They are in `bench/sample-beam-1m.json`.
+- `--split 1M --sample held-out` selects the other 25 conversations. They have no file of
+  their own.
+
+For each set, the result file records the name of the set, the file, the seed, and the ids
+of its conversations. With `--samples`, the command above also prints the ids of each
+sample of the split.
+
 This command prints the cost estimate and the expected time of a run, and calls no model:
 
 ```sh
@@ -219,7 +231,7 @@ Add `--run` to run it. The options are these:
 | Option | Values | Default |
 |---|---|---|
 | `--split` | `100K` or `1M` | `100K` |
-| `--sample` | `smoke`, `a`, or `b` of the `100K` split, or `all` | `smoke` |
+| `--sample` | `smoke`, `a`, or `b` of the `100K` split, `tuning` or `held-out` of the `1M` split, or `all` | `smoke` |
 | `--arms` | `memory`, `chunks`, or both, comma-separated | both |
 | `--readers` | `mini` (`gpt-4.1-mini`), the one reader | `mini` |
 | `--workers` | conversations at a time, each in its own process | 1 |

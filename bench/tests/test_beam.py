@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,8 @@ import pytest
 from bench.beam import (
     ABILITIES,
     GOLD_FIELDS,
+    HERE,
+    SAMPLES,
     Conversation,
     choose_sample,
     counts,
@@ -197,3 +200,36 @@ def test_a_sample_takes_one_conversation_from_each_of_five_domains(tmp_path: Pat
     assert choose_sample(conversations, 1) == choose_sample(conversations[::-1], 1)
     with pytest.raises(ValueError, match="domains are left"):
         choose_sample(conversations[:8], 1)
+
+
+def test_the_1m_split_is_cut_into_a_tuning_and_a_held_out_set(tmp_path: Path) -> None:
+    sizes = (5, 5, 3, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1)
+    domains = [f"domain {n}" for n, size in enumerate(sizes) for _ in range(size)]
+    conversations = [
+        parse_conversation({**row(str(i)), "conversation_seed": {"category": domain, "id": i}})
+        for i, domain in enumerate(domains, start=1)
+    ]
+    found = []
+    for order, given in (("forward", conversations), ("reversed", conversations[::-1])):
+        root = tmp_path / order
+        (root / "bench").mkdir(parents=True)
+        held_out = sample_ids("held-out", given, root)
+        found.append((sample_ids("tuning", given, root), held_out))
+    assert found[0] == found[1]
+    tuning, held_out = found[0]
+    assert (len(tuning), len(held_out)) == (10, 25)
+    assert not set(tuning) & set(held_out)
+    assert sorted(tuning + held_out) == sorted(c.id for c in conversations)
+    by_id = {c.id: c for c in conversations}
+    assert len({by_id[i].domain for i in tuning}) == 10
+    entries = json.loads((tmp_path / "forward" / SAMPLES["tuning"].file).read_text())
+    assert [entry["conversation"] for entry in entries] == tuning
+
+
+def test_the_committed_1m_sample_holds_ten_domains() -> None:
+    entries = json.loads((HERE.parent / SAMPLES["tuning"].file).read_text())
+    assert all(set(entry) == {"conversation", "domain", "windows"} for entry in entries)
+    assert len({entry["domain"] for entry in entries}) == len(entries) == 10
+    ids = {entry["conversation"] for entry in entries}
+    assert len(ids) == 10
+    assert ids <= {str(number) for number in range(1, 36)}

@@ -591,9 +591,10 @@ def choose(split: str, sample: str, conversations: Sequence[Conversation]) -> li
     """
     if sample == ALL:
         return list(conversations)
-    if split != SAMPLE_SPLIT:
-        raise ValueError(f"sample {sample} needs --split {SAMPLE_SPLIT}")
-    ids = set(sample_ids("a" if sample == SMOKE else sample, conversations))
+    name = "a" if sample == SMOKE else sample
+    if split != SAMPLES[name].split:
+        raise ValueError(f"sample {sample} needs --split {SAMPLES[name].split}")
+    ids = set(sample_ids(name, conversations))
     chosen = [conversation for conversation in conversations if conversation.id in ids]
     if sample == SMOKE:
         chosen = [min(chosen, key=lambda c: len(c.windows()))]
