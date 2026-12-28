@@ -466,9 +466,9 @@ table with an alias and names the distance, and that form makes the engine scan.
 
 With `vector_index=True`, each vector ranking sends one subquery for each table with no
 alias, the filters in its `WHERE`, and `ORDER BY cosine_distance(...) LIMIT n`. That is
-the form that the engine serves from the vector index. The test that every later write
-is found through the index is marked as an expected failure, so it fails when the engine
-fixes the filtered search.
+the form that the engine serves from the vector index.
+`test_a_search_through_the_vector_index_finds_every_later_write` checks that every later
+write is found through the index.
 
 BM25 needs its index. `bm25_search` refuses to run on a table without one. [measured] The
 engine applies the filters inside `bm25_search`, so BM25 fetches its top rows from the
