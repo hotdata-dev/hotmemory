@@ -460,9 +460,6 @@ def test_a_store_with_vector_indexes_opens_without_the_option(
     assert plain.database.id == indexed.database.id
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a filtered search through the vector index misses later rows"
-)
 def test_a_search_through_the_vector_index_finds_every_later_write(
     client: HotdataClient, name: str
 ) -> None:
