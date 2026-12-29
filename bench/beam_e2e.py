@@ -714,6 +714,9 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
     name += f"-first{args.limit}" if args.limit is not None else ""
     path = RESULTS_DIR / f"{name}.json"
     rows_file = RESULTS_DIR / f"{name}.rows.jsonl"
+    if path.exists():
+        print(f"warning: {path} exists, and this run replaces it; give another --tag to keep it")
+    library_sha256 = library_digest()
     header = {
         "split": args.split,
         "sample": args.sample,
@@ -725,7 +728,7 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         "reuse": args.reuse,
     }
     if args.kept:
-        header["library_sha256"] = library_digest()
+        header["library_sha256"] = library_sha256
     captured: set[str] = set()
     finished: set[str] = set()
     if args.resume:
@@ -868,6 +871,7 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
             "embedder_misses": sum(found_done.embedder_misses for found_done in done),
             "windows_at_limit": sum(row["windows_at_limit"] for row in captures),
             "hotmemory_commit": commit,
+            "library_sha256": library_sha256,
             "run_id": run_id,
             "started_at": started.isoformat(),
             "duration_s": round(time.perf_counter() - clock_start, 1),

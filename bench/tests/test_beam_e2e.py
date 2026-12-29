@@ -276,6 +276,7 @@ def test_kept_reads_the_capture_of_another_commit(
     monkeypatch.setattr(beam_e2e, "existing_databases", databases)
     monkeypatch.setattr(beam_e2e, "run_conversation", run)
     monkeypatch.setattr(beam_e2e, "_commit", lambda: "1234567+dirty")
+    monkeypatch.setattr(beam_e2e, "library_digest", lambda: "digest")
     monkeypatch.setattr(beam_e2e, "RESULTS_DIR", tmp_path / "results")
     path = beam_e2e.main(
         ["--split", "1M", "--sample", "all", "--reuse", "--kept", "8eccc8e", "--run"]
@@ -288,6 +289,7 @@ def test_kept_reads_the_capture_of_another_commit(
     assert [header["kept"] for header in headers] == [kept]
     assert config["capture"]["reused"] is True
     assert config["hotmemory_commit"] == "1234567+dirty"
+    assert config["library_sha256"] == "digest"
 
 
 @pytest.mark.parametrize(
@@ -334,6 +336,30 @@ def test_resume_with_kept_needs_the_same_library(
         beam_e2e.main([*command, "--resume"])
     assert "is of another run" in capsys.readouterr().err
     assert len(started) == 2
+
+
+def test_a_run_warns_before_it_replaces_a_result_file(
+    tmp_path: Path,
+    conversation: Conversation,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def run(
+        job: Job, conversation: Conversation, limit: float, capture: bool, finished: frozenset[str]
+    ) -> Done:
+        return Done(conversation.id, failure="stopped")
+
+    monkeypatch.setattr(beam_e2e, "load_split", lambda split: [conversation])
+    monkeypatch.setattr(beam_e2e, "existing_databases", lambda url, names: names)
+    monkeypatch.setattr(beam_e2e, "run_conversation", run)
+    monkeypatch.setattr(beam_e2e, "_commit", lambda: "1234567")
+    monkeypatch.setattr(beam_e2e, "RESULTS_DIR", tmp_path / "results")
+    command = ["--split", "1M", "--sample", "all", "--reuse", "--kept", "8eccc8e", "--run"]
+    assert beam_e2e.main(command) is None
+    assert "warning" not in capsys.readouterr().out
+    (tmp_path / "results" / "beam-1M-all.json").write_text("{}\n")
+    assert beam_e2e.main([*command, "--resume"]) is None
+    assert "beam-1M-all.json exists, and this run replaces it" in capsys.readouterr().out
 
 
 def test_the_library_digest_follows_the_names_and_the_contents(tmp_path: Path) -> None:

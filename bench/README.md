@@ -274,19 +274,24 @@ MIT license. The score of a split is the mean over the 10 abilities.
 With `--reuse`, the runner reads the databases of the last commit that changed
 `src/hotmemory`, and refuses to run if `src/hotmemory` holds a change that is not
 committed. With `--kept <commit>` as well, it reads the databases of that commit, and
-`src/hotmemory` can hold any change. So a change to `recall` can read an older capture:
+`src/hotmemory` can hold a change that is not committed. So a change to `recall` can read an
+older capture. A change to the tables, columns or indexes cannot: the library refuses a
+database whose layout differs from the one that it expects. For example:
 
 ```sh
 uv run --group bench --env-file .env python -m bench.beam_e2e --split 1M --sample all --workers 8 --reuse --kept 8eccc8e --tag recall-change --run
 ```
 
-Give each such run its own `--tag`. A run replaces an earlier result file of the same name.
+Give each such run its own `--tag`. A run replaces an earlier result file of the same name,
+and prints a warning before it starts if that file exists.
 
 The commit is the abbreviated hash in the database name. The runner stops if a database of
 that name does not exist. The result file records the name of the capture in
 `capture.kept`, and the commit of the code that read it in `hotmemory_commit`, with
-`+dirty` if a tracked file has a change that is not committed. With `--kept`, `--resume`
-refuses a rows file that another version of `src/hotmemory` started.
+`+dirty` if a tracked file has a change that is not committed. It also records
+`library_sha256`, the SHA-256 of the names and contents of the Python files in
+`src/hotmemory`, so two results from different changes on the same commit differ. With
+`--kept`, `--resume` refuses a rows file that another version of `src/hotmemory` started.
 
 The rows file holds one row for each captured conversation and one row for each finished
 probe. If a conversation fails, the others go on, and the runner writes no result file.
