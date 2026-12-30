@@ -19,7 +19,8 @@ It appends one row for each captured conversation and one row for each finished 
 rows file. `--resume` skips the finished probes and the captured conversations. A
 conversation that stopped during capture keeps its database, and its capture runs again:
 `capture` skips each window whose chunks are stored, with no extractor call. `--reuse`
-reads from the kept databases with no capture. The runner deletes no database.
+reads from the kept databases with no capture, and `--kept` names the commit of the capture
+to read. The runner deletes no database.
 """
 
 from __future__ import annotations
@@ -81,6 +82,7 @@ from bench.retrieval import RESULTS_DIR, _commit
 from hotmemory import Filter, Memory, Store
 from hotmemory.contract import render_episode
 
+LIBRARY = Path(__file__).resolve().parent.parent / "src" / "hotmemory"
 ARMS = ("memory", "chunks")
 READERS = {"mini": BEAM_MINI}
 READER_MAX_TOKENS = 2000
@@ -104,10 +106,20 @@ WINDOW_KEY_CHARS = len("window-01-0001")
 
 @dataclass(frozen=True)
 class Rates:
-    """The rates of the estimate. `docs/internal/plan.md` gives the derivation of each."""
+    """The rates of the estimate.
+
+    `block_seconds` is the worker time to build one block, for one probe and one arm. It is a
+    constant fitted to one observation, not a measured recall rate: a result file holds no
+    timing of the read phase. The read phase of the full 1M split took about 30 to 45 minutes
+    with 8 workers, and the estimate without this rate was 4 minutes. The busiest of 8 workers
+    takes 5 of the 35 conversations, so it builds 5 * 20 probes * 2 arms = 200 blocks. The
+    middle of the range, 37.5 minutes, less 4 minutes, over 200 blocks is about 10 seconds.
+    `bench/README.md` gives the same derivation.
+    """
 
     extract_window: float = 0.0005
     window_seconds: float = 8.3
+    block_seconds: float = 10.0
     embed_tokens_per_char: float = 2.1 / 4.4
     reader_in: int = 3850
     reader_out: int = 80
@@ -143,8 +155,9 @@ def estimate(
     """Return the expected cost and time of a run over `conversations`.
 
     The time is the longest worker when each worker takes the conversation with the most
-    windows first. A conversation takes its windows times `window_seconds` for capture,
-    and its model calls of the read phase times `call_seconds`, over JUDGE_THREADS threads.
+    windows first. A conversation takes its windows times `window_seconds` for capture, its
+    blocks, one for each probe and arm, times `block_seconds`, and its model calls of the
+    read phase times `call_seconds`, over JUDGE_THREADS threads.
     """
     rates = rates or Rates()
     judge_in, judge_out = PRICES[JUDGE]
@@ -176,7 +189,12 @@ def estimate(
         parts["judge"] += judging
         by_conversation[conversation.id] = extraction + embeddings + reading + judging
         calls = combos * (len(conversation.probes) + nuggets + orderings * rates.match_calls)
-        seconds.append(windows * rates.window_seconds + calls * rates.call_seconds / JUDGE_THREADS)
+        blocks = len(arms) * len(conversation.probes)
+        seconds.append(
+            windows * rates.window_seconds
+            + blocks * rates.block_seconds
+            + calls * rates.call_seconds / JUDGE_THREADS
+        )
     return Estimate(parts, by_conversation, longest_worker(seconds, workers))
 
 
@@ -470,6 +488,7 @@ def probe_row(
         block = blocks[(probe.id, arm)]
         arms[arm] = {
             "context_chars": len(block.text),
+            "block": block.text,
             "block_sha256": hashlib.sha256(block.text.encode()).hexdigest(),
             "facts_in_block": block.facts,
             "episodes_in_block": list(block.episodes),
@@ -573,13 +592,24 @@ def choose(split: str, sample: str, conversations: Sequence[Conversation]) -> li
     """
     if sample == ALL:
         return list(conversations)
-    if split != SAMPLE_SPLIT:
-        raise ValueError(f"sample {sample} needs --split {SAMPLE_SPLIT}")
-    ids = set(sample_ids("a" if sample == SMOKE else sample, conversations))
+    name = "a" if sample == SMOKE else sample
+    if split != SAMPLES[name].split:
+        raise ValueError(f"sample {sample} needs --split {SAMPLES[name].split}")
+    ids = set(sample_ids(name, conversations))
     chosen = [conversation for conversation in conversations if conversation.id in ids]
     if sample == SMOKE:
         chosen = [min(chosen, key=lambda c: len(c.windows()))]
     return chosen
+
+
+def library_digest(library: Path = LIBRARY) -> str:
+    """Return the SHA-256 of the names and the contents of the Python files in `library`."""
+    digest = hashlib.sha256()
+    for path in sorted(library.rglob("*.py")):
+        content = path.read_bytes()
+        digest.update(f"{path.relative_to(library).as_posix()}\n{len(content)}\n".encode())
+        digest.update(content)
+    return digest.hexdigest()
 
 
 def main(argv: Sequence[str] | None = None) -> Path | None:
@@ -600,6 +630,12 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         "--reuse", action="store_true", help="read from the kept databases, with no capture"
     )
     parser.add_argument(
+        "--kept",
+        metavar="COMMIT",
+        default=None,
+        help="read the kept databases of this commit, as their names give it; needs --reuse",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="skip what the rows file of an earlier run of this command holds",
@@ -618,6 +654,12 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         default=Rates.window_seconds,
         help="worker seconds for each window, for the estimate",
     )
+    parser.add_argument(
+        "--block-seconds",
+        type=float,
+        default=Rates.block_seconds,
+        help="worker seconds to build each block, for the estimate",
+    )
     parser.add_argument("--tag", default="", help="a suffix for the name of the result file")
     parser.add_argument("--url", default="http://localhost:3000")
     args = parser.parse_args(argv)
@@ -629,13 +671,21 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         parser.error(f"readers must be among {', '.join(READERS)}")
     if args.workers < 1:
         parser.error("workers must be at least 1")
+    if args.kept is not None and not args.reuse:
+        parser.error("--kept needs --reuse")
+    if args.kept == "":
+        parser.error("--kept needs a commit")
     try:
         conversations = choose(args.split, args.sample, load_split(args.split))
     except ValueError as error:
         parser.error(str(error))
     conversations = conversations[: args.limit]
 
-    rates = Rates(extract_window=args.extract_rate, window_seconds=args.window_seconds)
+    rates = Rates(
+        extract_window=args.extract_rate,
+        window_seconds=args.window_seconds,
+        block_seconds=args.block_seconds,
+    )
     expected = estimate(conversations, arms, readers, args.workers, rates, not args.reuse)
     for part, cost in expected.parts.items():
         print(f"estimate {part}: ${cost:.2f}")
@@ -656,7 +706,7 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         return None
 
     try:
-        kept = kept_name(f"beam-{args.split.lower()}", CONFIG, library_commit())
+        kept = kept_name(f"beam-{args.split.lower()}", CONFIG, args.kept or library_commit())
     except RuntimeError as error:
         parser.error(str(error))
     name = f"beam-{args.split}-{args.sample}"
@@ -664,6 +714,9 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
     name += f"-first{args.limit}" if args.limit is not None else ""
     path = RESULTS_DIR / f"{name}.json"
     rows_file = RESULTS_DIR / f"{name}.rows.jsonl"
+    if path.exists():
+        print(f"warning: {path} exists, and this run replaces it; give another --tag to keep it")
+    library_sha256 = library_digest()
     header = {
         "split": args.split,
         "sample": args.sample,
@@ -674,6 +727,8 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
         "kept": kept,
         "reuse": args.reuse,
     }
+    if args.kept:
+        header["library_sha256"] = library_sha256
     captured: set[str] = set()
     finished: set[str] = set()
     if args.resume:
@@ -816,6 +871,7 @@ def main(argv: Sequence[str] | None = None) -> Path | None:
             "embedder_misses": sum(found_done.embedder_misses for found_done in done),
             "windows_at_limit": sum(row["windows_at_limit"] for row in captures),
             "hotmemory_commit": commit,
+            "library_sha256": library_sha256,
             "run_id": run_id,
             "started_at": started.isoformat(),
             "duration_s": round(time.perf_counter() - clock_start, 1),

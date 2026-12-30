@@ -208,6 +208,18 @@ Samples A and B are 5 conversations each of the `100K` split, from 5 different d
 in `bench/sample-beam-a.json` and `bench/sample-beam-b.json`. The smoke sample is the
 conversation of sample A with the fewest windows.
 
+The `1M` split has two fixed sets, and each of its 35 conversations is in exactly one of
+them:
+
+- `--split 1M --sample tuning` selects 10 conversations from 10 different domains, drawn
+  with the seed `20261223`. They are in `bench/sample-beam-1m.json`.
+- `--split 1M --sample held-out` selects the other 25 conversations. They have no file of
+  their own.
+
+For each set, the result file records the name of the set, the file, the seed, and the ids
+of its conversations. With `--samples`, the command above also prints the ids of each
+sample of the split.
+
 This command prints the cost estimate and the expected time of a run, and calls no model:
 
 ```sh
@@ -219,15 +231,28 @@ Add `--run` to run it. The options are these:
 | Option | Values | Default |
 |---|---|---|
 | `--split` | `100K` or `1M` | `100K` |
-| `--sample` | `smoke`, `a`, or `b` of the `100K` split, or `all` | `smoke` |
+| `--sample` | `smoke`, `a`, or `b` of the `100K` split, `tuning` or `held-out` of the `1M` split, or `all` | `smoke` |
 | `--arms` | `memory`, `chunks`, or both, comma-separated | both |
 | `--readers` | `mini` (`gpt-4.1-mini`), the one reader | `mini` |
 | `--workers` | conversations at a time, each in its own process | 1 |
 | `--reuse` | read from the kept databases, with no `capture` | off |
+| `--kept` | the commit of the kept databases to read, as their names give it; needs `--reuse` | the last commit that changed `src/hotmemory` |
 | `--resume` | go on from the rows file of an earlier run | off |
 | `--replay` | call no model, and fail a conversation at a reply that the cache does not hold | off |
 | `--extract-rate`, `--window-seconds` | the rates of the estimate | $0.0005 and 8.3 s |
+| `--block-seconds` | the worker time to build one block, for the estimate | 10 s |
 | `--limit`, `--tag`, `--url` | as for `bench.e2e` | |
+
+The expected time counts `--block-seconds` for each probe and arm, with and without
+`--reuse`. The default is a constant fitted to one observation. It is not a measured recall
+rate, because a result file holds no timing of the read phase. The read phase of the full
+`1M` split took about 30 to 45 minutes with 8 workers, and the estimate without this rate
+was 4 minutes. The derivation is:
+
+- The busiest of 8 workers takes 5 of the 35 conversations. With 20 probes each and 2
+  arms, it builds 200 blocks.
+- The middle of the observed range is 37.5 minutes. Less the 4 minutes, 33.5 minutes are
+  left for 200 blocks, which is about 10 seconds for each block.
 
 Each conversation runs over one local database, named
 `hotmemory-kept-beam-<split>-<extractor><digest>-chunks1000-vector-<commit>-<conversation id>`.
@@ -246,6 +271,28 @@ official judge prompt does not see the question (upstream issue
 mohammadtavakoli78/BEAM#15). The prompts are copied in `bench/beam_prompts/` under their
 MIT license. The score of a split is the mean over the 10 abilities.
 
+With `--reuse`, the runner reads the databases of the last commit that changed
+`src/hotmemory`, and refuses to run if `src/hotmemory` holds a change that is not
+committed. With `--kept <commit>` as well, it reads the databases of that commit, and
+`src/hotmemory` can hold a change that is not committed. So a change to `recall` can read an
+older capture. A change to the tables, columns or indexes cannot: the library refuses a
+database whose layout differs from the one that it expects. For example:
+
+```sh
+uv run --group bench --env-file .env python -m bench.beam_e2e --split 1M --sample all --workers 8 --reuse --kept 8eccc8e --tag recall-change --run
+```
+
+Give each such run its own `--tag`. A run replaces an earlier result file of the same name,
+and prints a warning before it starts if that file exists.
+
+The commit is the abbreviated hash in the database name. The runner stops if a database of
+that name does not exist. The result file records the name of the capture in
+`capture.kept`, and the commit of the code that read it in `hotmemory_commit`, with
+`+dirty` if a tracked file has a change that is not committed. It also records
+`library_sha256`, the SHA-256 of the names and contents of the Python files in
+`src/hotmemory`, so two results from different changes on the same commit differ. With
+`--kept`, `--resume` refuses a rows file that another version of `src/hotmemory` started.
+
 The rows file holds one row for each captured conversation and one row for each finished
 probe. If a conversation fails, the others go on, and the runner writes no result file.
 Run the same command again with `--resume`. It skips the finished probes and the captured
@@ -254,7 +301,8 @@ database. `capture` skips each window whose chunks are stored, with no extractor
 conversation stops when it spends twice its estimate. The result file is
 `bench/results/beam-<split>-<sample>[-<tag>].json`. Each probe row records the windows
 that hold its source turns, and the share of them that each block shows, in
-`source_coverage`.
+`source_coverage`. For each arm, the row also holds the text of the block in `block`, and
+the SHA-256 of that text in `block_sha256`.
 
 ## The checks of the results
 
